@@ -4,7 +4,7 @@ Kampala International University, School of Mathematics and Computing (SOMAC).
 
 > **Apps Script note:** in the Apps Script editor, the HTML file must be named exactly `Index` (capital I). Paste the contents of `index.html` from this repository into it.
 
-> **GitHub Pages note:** the GitHub Pages copy can verify forms only. Submitting and the Admin tab work only through the deployed Google Apps Script `/exec` link.
+> **Cloudflare (recommended):** the portal now also runs on Cloudflare Workers + R2 + D1. See [`cloudflare/README.md`](cloudflare/README.md) for set-up. The page sends submissions to the Cloudflare Worker; the Google Apps Script set-up below still works when the page is opened from its Apps Script `/exec` link.
 
 ```
 KIU QSF VERIFICATION & SUBMISSION PORTAL - Google Apps Script web app

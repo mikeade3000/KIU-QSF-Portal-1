@@ -696,8 +696,10 @@ function showTab(id) {
 tabBtns.forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
 /* ===================== Server calls ===================== */
-// Google Apps Script web app that stores submissions (Drive + Google Sheet)
-const API_URL = 'https://script.google.com/macros/s/AKfycbxtU7KzjiIUwOTjAOP9RK3nYQ55L9dcHyNNYksxJuC5ojLWey_XUWMXTaL0On2cb4dV/exec';
+// Cloudflare Worker that stores submissions (R2 files + D1 database).
+// Served by the Worker itself: same-site "/api". Opened anywhere else (GitHub Pages, a downloaded copy): the Worker's address.
+const WORKER_API_URL = 'https://kiu-qsf-portal.mikeade3000.workers.dev/api';
+const API_URL = (/^https?:$/.test(location.protocol) && !/(^|\.)github\.io$/i.test(location.hostname)) ? '/api' : WORKER_API_URL;
 function gs(fn, ...args) {
   // inside the Apps Script page: call the server directly
   if (window.google && google.script && google.script.run) {
@@ -710,7 +712,7 @@ function gs(fn, ...args) {
     .catch(() => { throw new Error('Could not reach the KIU submission server. Check your internet connection and try again.'); })
     .then(r => r.text())
     .then(t => {
-      let d; try { d = JSON.parse(t); } catch (e) { throw new Error('The submission server is not set up correctly (it did not return data). Ask the administrator to redeploy the Apps Script with the latest Code.gs.'); }
+      let d; try { d = JSON.parse(t); } catch (e) { throw new Error('The submission server is not set up correctly (it did not return data). Ask the administrator to check the deployment.'); }
       if (!d.ok) throw new Error(d.error || 'The server reported an error.');
       return d.result;
     });
@@ -816,7 +818,7 @@ async function loadSubs() {
   const d = await adminCall('adminList');
   allRows = d.rows || [];
   document.getElementById('loginCard').style.display = 'none'; document.getElementById('dash').style.display = 'block';
-  document.getElementById('links').innerHTML = 'Stored in Google Drive: <a class="lnk" target="_blank" href="' + esc(d.folderUrl) + '">open submissions folder</a> · <a class="lnk" target="_blank" href="' + esc(d.sheetUrl) + '">open the log sheet</a>';
+  document.getElementById('links').innerHTML = !d.folderUrl ? 'Stored securely in Cloudflare (files in R2, submission log in D1). Use the buttons above to download forms, marking guides and the list.' : 'Stored in Google Drive: <a class="lnk" target="_blank" href="' + esc(d.folderUrl) + '">open submissions folder</a> · <a class="lnk" target="_blank" href="' + esc(d.sheetUrl) + '">open the log sheet</a>';
   const depts = Array.from(new Set(allRows.map(r => String(r['Department'] || '').trim()).filter(Boolean))).sort();
   const sel = document.getElementById('fDept'), cur = sel.value;
   sel.innerHTML = '<option value="">All departments</option>' + depts.map(x => '<option>' + esc(x) + '</option>').join('');
@@ -861,14 +863,25 @@ document.getElementById('zipBtn').onclick = async e => {
   const b = e.currentTarget; const ids = Array.from(document.querySelectorAll('#subTbl .sel:checked')).flatMap(c => [c.dataset.id, c.dataset.gid]).filter(Boolean);
   dashStatus.textContent = '';
   if (!ids.length) { dashStatus.className = 'status err'; dashStatus.textContent = 'Tick at least one submission to download.'; return; }
-  busy(b, true, 'Preparing ZIP (' + ids.length + ')…');
-  try { saveB64(await adminCall('adminDownloadZip', ids)); dashStatus.className = 'status ok'; dashStatus.textContent = ids.length + ' file' + (ids.length !== 1 ? 's' : '') + ' downloaded as ZIP.'; }
-  catch (err) { dashStatus.className = 'status err'; dashStatus.textContent = err.message; }
+  // the ZIP is built in the browser, one file at a time, so any number of submissions can be downloaded
+  try {
+    if (typeof JSZip === 'undefined') throw new Error('The ZIP tool could not load. Refresh the page and try again.');
+    const zip = new JSZip(), used = {};
+    for (let i = 0; i < ids.length; i++) {
+      b.innerHTML = '<span class="spin"></span>' + esc('Preparing ZIP (' + (i + 1) + ' of ' + ids.length + ')…');
+      const f = await adminCall('adminDownload', ids[i]);
+      let n = f.name; while (used[n]) n = n.replace(/(\.docx)?$/, ' (copy)$1'); used[n] = 1;
+      zip.file(n, f.base64, { base64: true });
+    }
+    const d = new Date(), p2 = x => String(x).padStart(2, '0');
+    saveBlob(await zip.generateAsync({ type: 'blob' }), 'KIU_QSF_Submissions_' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '_' + p2(d.getHours()) + p2(d.getMinutes()) + '.zip');
+    dashStatus.className = 'status ok'; dashStatus.textContent = ids.length + ' file' + (ids.length !== 1 ? 's' : '') + ' downloaded as ZIP.';
+  } catch (err) { dashStatus.className = 'status err'; dashStatus.textContent = err.message; }
   busy(b, false);
 };
 document.getElementById('csvBtn').onclick = () => {
   const rows = filtered(); if (!rows.length) return;
-  const cols = Object.keys(rows[0]).filter(k => k !== 'File ID');
+  const cols = Object.keys(rows[0]).filter(k => k !== 'File ID' && k !== 'Marking Guide File ID');
   const cell = v => { let s = String(v == null ? '' : v); if (/^[=+\-@]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const csv = '﻿' + [cols.join(',')].concat(rows.map(r => cols.map(c => cell(r[c])).join(','))).join('\r\n');
   saveBlob(new Blob([csv], { type: 'text/csv' }), 'KIU_QSF_Submissions_' + new Date().toISOString().slice(0, 10) + '.csv');

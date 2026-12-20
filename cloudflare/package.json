@@ -1,0 +1,14 @@
+{
+  "name": "kiu-qsf-portal-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "wrangler dev",
+    "db:migrate:local": "wrangler d1 migrations apply kiu-qsf-db --local",
+    "db:migrate": "wrangler d1 migrations apply kiu-qsf-db --remote",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": { "fflate": "^0.8.2" },
+  "devDependencies": { "wrangler": "^4" }
+}
